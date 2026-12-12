@@ -172,6 +172,10 @@ export async function writeHookMarker(
   name: string,
   failedDownHook?: DownHookFailure
 ) {
+  // Off Linux no tunnel or recovery record is created and hooks do not run.
+  if (process.platform !== 'linux') {
+    return;
+  }
   const record = await readTunnelRecord(parseInterfaceName(name));
   if (!record) {
     throw new Error(`No tunnel recovery record for ${name}`);

@@ -4,3 +4,8 @@ node_modules
 
 docs/site
 docs/.cache
+# WG-Easy desktop app: built by desktop-app/build.ps1
+/WG-Easy.exe
+desktop-app/runtime/
+desktop-app/launcher/app.ico
+desktop-app/launcher/logo.png
