@@ -1,13 +1,54 @@
+# Hardened wg-easy Compose file. Lines marked HARDENING differ from upstream.
+#
+#  1. The admin UI listens on 127.0.0.1 only, so nobody on the internet can
+#     reach the login or the first-run setup page. Open it through an SSH
+#     tunnel (below) or a TLS reverse proxy.
+#  2. SYS_MODULE and the /lib/modules mount are removed, so a hijacked admin
+#     account can't load kernel modules on your host. Load them once on the
+#     host instead (HOST PREP below).
+#  3. no-new-privileges is on, and logs are rotated (keep them: failed logins
+#     are logged as "Security failure", which fail2ban can watch).
+#
+# HOST PREP, run once on the Docker host as root:
+#   printf '%s\n' wireguard iptable_nat ip6table_nat iptable_filter \
+#     ip6table_filter xt_MASQUERADE xt_conntrack xt_comment xt_tcpudp \
+#     > /etc/modules-load.d/wg-easy.conf
+#   modprobe -a $(cat /etc/modules-load.d/wg-easy.conf)
+#
+# OPEN THE UI (no reverse proxy):
+#   ssh -L 51821:127.0.0.1:51821 you@your-server
+#   then browse to http://localhost:51821 (Chrome or Firefox). The yellow
+#   "insecure" banner is expected there; the tunnel itself is encrypted.
+
 volumes:
   etc_wireguard:
 
 services:
   wg-easy:
-    #environment:
-    #  Optional:
-    #  - PORT=51821
-    #  - HOST=0.0.0.0
-    #  - INSECURE=false
+    environment:
+      # HARDENING: keep false so the session cookie is only sent over HTTPS
+      # (browsers still accept it on http://localhost through the tunnel).
+      - INSECURE=false
+
+      # HARDENING (reverse proxy only): set to the proxy's IP on the "wg"
+      # network. This also turns on the CSRF origin check. Leave it unset
+      # when using the SSH tunnel, or every login is rejected.
+      # - TRUSTED_PROXIES=10.42.42.2
+
+      # HARDENING (optional): create the admin on first start so the setup
+      # page is never open. Put the password in ./secrets/wg_admin_password,
+      # uncomment these lines and both "secrets" blocks, start once, then
+      # comment them out again.
+      # - INIT_ENABLED=true
+      # - INIT_USERNAME=admin
+      # - INIT_PASSWORD_FILE=/run/secrets/wg_admin_password
+      # - INIT_HOST=vpn.example.com
+      # - INIT_PORT=51820
+
+      # HARDENING: if you turn on OAuth, never set OAUTH_AUTO_REGISTER=true
+      # without OAUTH_ALLOWED_DOMAINS. Every auto-registered user is an admin.
+    # secrets:
+    #   - wg_admin_password
 
     image: ghcr.io/wg-easy/wg-easy:15
     container_name: wg-easy
@@ -17,15 +58,28 @@ services:
         ipv6_address: fdcc:ad94:bacf:61a3::2a
     volumes:
       - etc_wireguard:/etc/wireguard
-      - /lib/modules:/lib/modules:ro
+      # HARDENING: removed. Put it back only if you use AmneziaWG auto-detect
+      # (EXPERIMENTAL_AWG without OVERRIDE_AUTO_AWG), which runs modinfo.
+      # - /lib/modules:/lib/modules:ro
     ports:
       - "51820:51820/udp"
-      - "51821:51821/tcp"
+      # HARDENING: UI on localhost only. With a reverse proxy on the "wg"
+      # network, you can delete this line entirely.
+      - "127.0.0.1:51821:51821/tcp"
     restart: unless-stopped
     cap_add:
       - NET_ADMIN
-      - SYS_MODULE
+      # HARDENING: removed. If the container logs "Cannot find device wg0"
+      # or "Table does not exist", redo HOST PREP rather than re-adding this.
+      # - SYS_MODULE
       # - NET_RAW # ⚠️ Uncomment if using Podman
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
     sysctls:
       - net.ipv4.ip_forward=1
       - net.ipv4.conf.all.src_valid_mark=1
@@ -42,3 +96,7 @@ networks:
       config:
         - subnet: 10.42.42.0/24
         - subnet: fdcc:ad94:bacf:61a3::/64
+
+# secrets:
+#   wg_admin_password:
+#     file: ./secrets/wg_admin_password
